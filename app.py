@@ -9,16 +9,26 @@ from flask import Flask, render_template, request, redirect, url_for, session
 from werkzeug.utils import secure_filename
 from dotenv import load_dotenv
 from openai import OpenAI
-from langdetect import detect, DetectorFactory
+from langdetect import DetectorFactory
 from flask_dance.contrib.google import make_google_blueprint, google
 
 # ---------------------------------------------------------
-# INIT
+# LOAD ENV FIRST (CRITICAL)
 # ---------------------------------------------------------
 load_dotenv()
 
+# ---------------------------------------------------------
+# INIT APP
+# ---------------------------------------------------------
 app = Flask(__name__)
 app.secret_key = "bharatform-secret-key"
+
+# ---------------------------------------------------------
+# HEALTH CHECK (PREVENTS 502)
+# ---------------------------------------------------------
+@app.route("/health")
+def health():
+    return "OK", 200
 
 # ---------------------------------------------------------
 # GOOGLE LOGIN
@@ -28,7 +38,6 @@ google_bp = make_google_blueprint(
     client_secret=os.getenv("GOOGLE_CLIENT_SECRET"),
     scope=["profile", "email"]
 )
-
 app.register_blueprint(google_bp, url_prefix="/login")
 
 # ---------------------------------------------------------
@@ -39,18 +48,21 @@ os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 app.config["UPLOAD_FOLDER"] = UPLOAD_FOLDER
 
 DetectorFactory.seed = 0
-client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
 
 # ---------------------------------------------------------
-# OCR CONFIG
+# OCR CONFIG (LINUX / RAILWAY SAFE)
 # ---------------------------------------------------------
-#TESSERACT_PATH = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
-#POPPLER_PATH = r"C:\poppler\poppler-25.12.0\Library\bin"
+# Railway Docker installs system tesseract & poppler
+POPPLER_PATH_ARG = None
 
-if os.path.exists(TESSERACT_PATH):
-    pytesseract.pytesseract.tesseract_cmd = TESSERACT_PATH
-
-POPPLER_PATH_ARG = POPPLER_PATH if os.path.exists(POPPLER_PATH) else None
+# ---------------------------------------------------------
+# OPENAI CLIENT (LAZY LOAD)
+# ---------------------------------------------------------
+def get_openai_client():
+    api_key = os.getenv("OPENAI_API_KEY")
+    if not api_key:
+        raise RuntimeError("OPENAI_API_KEY not set")
+    return OpenAI(api_key=api_key)
 
 # ---------------------------------------------------------
 # ROUTES
@@ -58,9 +70,12 @@ POPPLER_PATH_ARG = POPPLER_PATH if os.path.exists(POPPLER_PATH) else None
 @app.route("/")
 def index():
     user = None
-    if google.authorized:
-        resp = google.get("/oauth2/v2/userinfo")
-        user = resp.json()
+    try:
+        if google.authorized:
+            resp = google.get("/oauth2/v2/userinfo")
+            user = resp.json()
+    except Exception:
+        user = None
     return render_template("index.html", user=user)
 
 @app.route("/logout")
@@ -96,6 +111,7 @@ def analyze():
 
     extracted_text = ""
 
+    # ---------- PDF ----------
     if filename.lower().endswith(".pdf"):
         try:
             with pdfplumber.open(file_path) as pdf:
@@ -105,10 +121,11 @@ def analyze():
             pass
 
         if not extracted_text.strip():
-            images = convert_from_path(file_path, dpi=400, poppler_path=POPPLER_PATH_ARG)
+            images = convert_from_path(file_path, dpi=400)
             for img in images:
                 extracted_text += pytesseract.image_to_string(img)
 
+    # ---------- IMAGE ----------
     elif filename.lower().endswith((".png", ".jpg", ".jpeg")):
         img = Image.open(file_path)
         extracted_text = pytesseract.image_to_string(img)
@@ -125,21 +142,15 @@ def analyze():
     return render_template("result.html", explanation=explanation)
 
 # ---------------------------------------------------------
-# AI LOGIC
-# ---------------------------------------------------------
-# ---------------------------------------------------------
-# AI LOGIC (HYBRID: GPT-3.5 + GPT-4o)
+# AI LOGIC (SMART MODEL SELECTION)
 # ---------------------------------------------------------
 def get_ai_explanation(text, target_lang):
     try:
-        # Rough token estimate (1 token ≈ 4 characters)
         estimated_tokens = len(text) // 4
 
-        # Hybrid model selection
-        if estimated_tokens < 1500:
-            model_name = "gpt-3.5-turbo"
-        else:
-            model_name = "gpt-4o"
+        model_name = "gpt-3.5-turbo" if estimated_tokens < 1500 else "gpt-4o"
+
+        client = get_openai_client()
 
         response = client.chat.completions.create(
             model=model_name,
@@ -164,10 +175,8 @@ DOCUMENT:
     except Exception as e:
         return f"AI Error: {str(e)}"
 
-
 # ---------------------------------------------------------
-# RUN
+# RUN (LOCAL ONLY)
 # ---------------------------------------------------------
 if __name__ == "__main__":
-    app.run()
-
+    app.run(host="0.0.0.0", port=5000)
