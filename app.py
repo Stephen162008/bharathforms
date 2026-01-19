@@ -24,10 +24,11 @@ app.secret_key = "bharatform-secret-key"
 # GOOGLE LOGIN
 # ---------------------------------------------------------
 google_bp = make_google_blueprint(
-    client_id="2166503653-aif0f0v40of1si6g4fj9ugsupmkb09m6.apps.googleusercontent.com",
-    client_secret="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",
+    client_id=os.getenv("GOOGLE_CLIENT_ID"),
+    client_secret=os.getenv("GOOGLE_CLIENT_SECRET"),
     scope=["profile", "email"]
 )
+
 app.register_blueprint(google_bp, url_prefix="/login")
 
 # ---------------------------------------------------------
@@ -43,8 +44,8 @@ client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
 # ---------------------------------------------------------
 # OCR CONFIG
 # ---------------------------------------------------------
-TESSERACT_PATH = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
-POPPLER_PATH = r"C:\poppler\poppler-25.12.0\Library\bin"
+#TESSERACT_PATH = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
+#POPPLER_PATH = r"C:\poppler\poppler-25.12.0\Library\bin"
 
 if os.path.exists(TESSERACT_PATH):
     pytesseract.pytesseract.tesseract_cmd = TESSERACT_PATH
@@ -168,4 +169,5 @@ DOCUMENT:
 # RUN
 # ---------------------------------------------------------
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run()
+
